@@ -1,0 +1,24 @@
+## Week 1: Physics & System Model (Inverted Pendulum on Wheels)
+
+A self-balancing robot behaves like an inverted pendulum, a stick balanced upright on a pivot (the wheel axle). Unlike a hanging pendulum that naturally swings back to rest, an upright pendulum is unstable: any tiny tilt causes gravity to pull it further away from vertical.
+
+Simplified Equation of Motion
+Ignoring horizontal wheel travel and motor torque for Week 1, we model the robot body as a mass 'm' located at height 'L' above the wheel axle, tilted at angle 'θ' from straight up:
+
+- Gravity torque: τ_gravity = m * g * L * sin(θ) (pulls harder as the tilt grows)
+- Moment of inertia: I = m * L^2 (resistance to rotational acceleration)
+- Friction / damping: b * ω (opposes spinning)
+
+Applying Newton's second law for rotation (I * α = τ_net) gives:
+
+α = (m * g * L * sin(θ) - b * ω) / (m * L^2)
+
+When friction is zero (b = 0), mass cancels out and the equation simplifies to:
+
+α = (g / L) * sin(θ)
+
+Key Findings from Simulation
+- Small tilt runaway: Starting at just 5° with no controller, the robot accelerates faster as it leans and hits the ground (90°) in under a second.
+- Effect of mass (m): Without friction, mass has no effect on fall speed. With light friction, heavier robots overcome damping more easily and fall slightly faster. Once motors are added, mass determines how much torque is needed to catch the robot.
+- Effect of height (L): A taller robot (higher center of mass) falls slower because angular acceleration scales with 1 / L. This is why taller objects are easier for humans—and controllers—to balance.
+- Effect of time step (dt): Fixed-step Euler integration needs a small dt (e.g., 0.001–0.005 s) to stay accurate. Large time steps introduce noticeable lag and numerical error.
