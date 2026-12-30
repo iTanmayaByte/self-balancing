@@ -1,0 +1,107 @@
+# Self-Balancing Inverted Pendulum Robot (Simulation)
+A 4-week Python robotics simulation project that builds a self-balancing two-wheeled robot from scratch: starting from raw inverted pendulum physics, adding noisy IMU sensor fusion via a complementary filter, implementing a tuned PID controller, and stress-testing it against real-world motor saturation, sensor delay, and noise.
+
+## 1. System Model (Week 1)
+
+The robot is modeled as a rigid **inverted pendulum** pivoting about its wheel axle:
+
+$$I \ddot{\theta} = m g L \sin(\theta) - b \dot{\theta} + \tau_{\text{motor}} + \tau_{\text{disturbance}}$$
+
+Where:
+* **$m = 1.0\text{ kg}$** — body mass
+* **$L = 0.3\text{ m}$** — distance from the axle to the center of mass
+* **$I = m L^2$** — moment of inertia
+* **$g = 9.81\text{ m/s}^2$** — gravity
+* **$b = 0.02$** — light axle/air damping friction
+* **$\theta$** — tilt angle (`0°` = upright, falls flat at `±90°`)
+* **$\tau_{\text{motor}}$** — motor torque command from the PID controller
+* **$\tau_{\text{disturbance}}$** — external push torque applied during disturbance tests
+
+State updates use fixed-step **Euler integration** (`dt = 0.005 s` in Week 1; `dt = 0.01 s`, 100 Hz control loop in Weeks 2–4).
+
+---
+
+## 2. Sensor Fusion: Complementary Filter (Week 2)
+
+A real robot cannot read its true tilt angle directly. Instead, it fuses two imperfect IMU sensors:
+* **Accelerometer:** Drift-free over time, but **noisy / jittery** due to vibrations.
+* **Gyroscope:** Smooth and responsive, but integrating angular velocity accumulates **drift** from a constant bias.
+
+The **complementary filter** blends both at every step:
+
+$$\theta_{\text{filtered}}[k] = \alpha \cdot \left(\theta_{\text{filtered}}[k-1] + \omega_{\text{gyro}}[k] \cdot \Delta t\right) + (1 - \alpha) \cdot \theta_{\text{accel}}[k]$$
+
+* **Evaluation metric:** Mean Absolute Error (**MAE**) against the true tilt angle.
+* **Tuned $\alpha$ values tested:** `0.50`, `0.80`, `0.90`, `0.95`, `0.98` (using **`alpha = 0.95`** in the closed-loop controller).
+* **Week 2 best result:** `alpha = [0.95]` with MAE = `[0.61°]`
+
+---
+
+## 3. PID Controller & Tuning Results (Week 3)
+
+The controller reads **only `filtered_angle`** (never the true angle `theta`) and computes motor torque toward `target = 0°`:
+
+$$\tau = K_p \cdot e + K_i \cdot \int e \, dt + K_d \cdot \frac{de}{dt}$$
+
+* **Error:** $e = \theta_{\text{target}} - \theta_{\text{filtered}}$
+* **Torque limit (Week 3):** clipped to `±6.0 N·m`
+
+### Tuning Observations (P → D → I)
+
+| Stage | Gain Tested | Observed Behavior |
+| :--- | :--- | :--- |
+| **P** (`Kd=0, Ki=0`) | `Kp = 4.0` | Too weak to overcome gravity consistently; sluggish / falls over. |
+| **P** (`Kd=0, Ki=0`) | `Kp = 12.0` | Strong enough to catch a `5°` tilt, but oscillates without damping. |
+| **P** (`Kd=0, Ki=0`) | `Kp = 25.0` | Reacts aggressively with sharper overshoots and swings. |
+| **D** (`Kp=12, Ki=0`) | `Kd = 0.0` | Continuous back-and-forth rocking (no damping). |
+| **D** (`Kp=12, Ki=0`) | `Kd = 0.8–1.5` | Acts as a shock absorber; smooths out oscillations and settles near `0°`. |
+| **D** (`Kp=12, Ki=0`) | `Kd = 3.0` | Amplifies high-frequency noise in `filtered_angle` (`÷ dt`), causing jittery torque. |
+| **I** (`Kp=12, Kd=1.5`) | `Ki = 0.0` | Smooth catch, but can retain a small steady-state offset from gyro bias. |
+| **I** (`Kp=12, Kd=1.5`) | `Ki = 2.0` | Gently eliminates leftover steady-state tilt without excessive swing. |
+| **I** (`Kp=12, Kd=1.5`) | `Ki = 8.0–20.0` | Stored integral error causes larger overshoot and slow swinging. |
+
+### Push Disturbance Comparison (`+2.5 N·m` at `t = 1.0 s` for `0.15 s`)
+
+| Controller | Peak Tilt | Overshoot | Recovery Time (`±0.5°`) | Final Avg Angle |
+| :--- | :---: | :---: | :---: | :---: |
+| **P only** (`Kp=12`) | `[21.03°]` | `[21.08°]` | `[No settle]` | `[-3.84°]` |
+| **PD** (`Kp=12, Kd=1.5`) | `[8.89°]` | `[0.88°]` | `[3.80 s]` | `[-0.57°]` |
+| **PID** (`Kp=12, Ki=2, Kd=1.5`) | `[8.86°]` | `[1.38°]` | `[3.94 s]` | `[-0.78°]` |
+
+---
+
+## 4. Real-World Stress Test & Retuning (Week 4)
+
+To better match physical hardware, `week4/realistic_balancing.py` adds:
+* **Tighter motor saturation:** `±3.5 N·m` (down from `±6.0 N·m`)
+* **Sensor / loop delay:** `2` steps (`20 ms` at `100 Hz`) via a ring buffer (`collections.deque`)
+* **Heavier IMU noise:** `3.0°` accelerometer noise, `1.2°/s` gyroscope noise, and `1.5°/s` constant bias
+* **Integral anti-windup:** clamps `integral` to `±0.5` so error does not accumulate uncontrollably during saturation
+
+Softening the gains from **`(Kp=12.0, Ki=2.0, Kd=1.5)`** to **`(Kp=10.0, Ki=1.0, Kd=1.1)`** reduces noise amplification on the derivative term and calms oscillations caused by the `20 ms` sensor delay.
+
+---
+
+## 5. Limitations
+
+* **Fixed-step Euler integration:** Less accurate than RK4 at large time steps (`dt`), which can add numerical energy drift.
+* **Simplified 1D point-mass model:** Ignores wheel radius, wheel inertia, horizontal position (`x`), motor back-EMF, gear backlash, and battery voltage sag.
+* **Constant IMU noise model:** Real accelerometers also pick up linear acceleration from the robot's own wheels (not just random vibration noise).
+* **No position/velocity loop:** Balances tilt angle only; on a real floor, a small angle offset or bias would cause the robot to slowly drift horizontally.
+* **Hardware differences:** Physical PWM deadbands, static friction, and structural flex are not modeled.
+
+---
+
+## How to Run
+
+### Requirements
+```bash
+pip install numpy matplotlib pillow
+```
+
+### Run Scripts
+```bash
+python week3/self_balancing.py          # PID tuning, push test & P/PD/PID plots
+python week4/realistic_balancing.py     # Saturation, delay & noise stress test
+python week4/demo_animation.py          # Exports week4/week4_balancing_demo.gif
+```
